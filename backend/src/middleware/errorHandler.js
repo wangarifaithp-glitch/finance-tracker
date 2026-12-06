@@ -8,8 +8,15 @@
 }
 
 export function errorHandler(error, _req, res, _next) {
-  const status = Number.isInteger(error.status) ? error.status : 500
-  const code = error.code || (status >= 500 ? 'INTERNAL_ERROR' : 'REQUEST_ERROR')
+  const isDuplicate = error.code === '23505'
+  const status = isDuplicate
+    ? 409
+    : Number.isInteger(error.status)
+      ? error.status
+      : 500
+  const code = isDuplicate
+    ? 'CONFLICT'
+    : error.code || (status >= 500 ? 'INTERNAL_ERROR' : 'REQUEST_ERROR')
 
   if (status >= 500) {
     console.error('Finance Tracker backend error:', error)
@@ -18,10 +25,11 @@ export function errorHandler(error, _req, res, _next) {
   res.status(status).json({
     error: {
       code,
-      message:
-        status >= 500
-          ? 'The request could not be completed.'
-          : error.message || 'The request could not be completed.',
+      message: isDuplicate
+        ? 'A record with the same unique value already exists.'
+        : error.expose
+          ? error.message
+          : 'The request could not be completed.',
     },
   })
 }

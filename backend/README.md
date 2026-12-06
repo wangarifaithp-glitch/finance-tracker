@@ -1,66 +1,36 @@
 # Finance Tracker Backend API
 
-## Setup
+Express API backed by PostgreSQL. All authenticated endpoints use the backend's HttpOnly cookie session; the frontend must send credentials with requests.
 
-1. Copy `.env.example` to `.env`.
-2. Set `SUPABASE_URL` and `SUPABASE_ANON_KEY`.
-3. Do not set or expose a Supabase service-role key.
-4. Install and start:
+## Local setup
 
-   npm install
-   npm run dev
+1. Copy `.env.example` to `.env` and set `DATABASE_URL`.
+2. Set `JWT_SECRET` to a random value at least 32 characters long.
+3. In PowerShell, run `npm.cmd install`, `npm.cmd run migrate`, and `npm.cmd run dev`.
 
-The API defaults to `http://localhost:4000`.
+The API defaults to `http://localhost:4000`. `npm run migrate` applies ordered SQL files from `migrations/` and records them in `schema_migrations`.
 
-## Authentication
+## Render setup
 
-Protected endpoints require:
+Create a PostgreSQL database and set `DATABASE_URL`, `JWT_SECRET`, `APP_ORIGIN`, `PUBLIC_API_URL`, and `CORS_ORIGIN` in the backend service. Use `npm run migrate && npm start` as the start command. Configure SMTP for password reset and provider credentials for Google or Apple sign-in when those features are needed.
 
-`Authorization: Bearer <Supabase access token>`
-
-The backend verifies the token with Supabase Auth. The authenticated user ID is used for every query. Frontend-supplied user IDs are never accepted.
-
-## Endpoints
+## Main endpoints
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/health` | Public health check |
-| GET | `/api/v1/financial/summary?from=YYYY-MM-DD&to=YYYY-MM-DD` | Income, expenses, transfers, net, and count |
-| GET | `/api/v1/financial/spending?from=YYYY-MM-DD&to=YYYY-MM-DD` | Expense totals by category |
-| GET | `/api/v1/financial/budgets?month=YYYY-MM` | Budget spent, remaining, warning, and exceeded analysis |
-| GET | `/api/v1/financial/savings` | Savings goal totals and progress |
-| GET | `/api/v1/financial/insights` | Authenticated financial insights |
-| GET | `/api/v1/transactions?page=1&pageSize=20&type=expense&category=...&from=YYYY-MM-DD&to=YYYY-MM-DD` | Paginated transactions |
-| POST | `/api/v1/transactions` | Create a transaction |
-| PATCH | `/api/v1/transactions/:id` | Update an owned transaction |
-| DELETE | `/api/v1/transactions/:id` | Delete an owned transaction |
-| GET | `/api/v1/connections/providers` | List supported provider adapters and configuration status |
-| GET | `/api/v1/connections` | List the authenticated user's provider connections |
-| GET | `/api/v1/connections/sync-events` | List recent synchronization attempts |
-| POST | `/api/v1/connections/:id/sync` | Returns `501` until a live provider adapter is configured |
+| GET | `/health` | Public health and database configuration status |
+| POST | `/api/v1/auth/signup` | Create an email/password account |
+| POST | `/api/v1/auth/login` | Sign in |
+| POST | `/api/v1/auth/logout` | Revoke the current session |
+| GET | `/api/v1/auth/session` | Restore the current session |
+| POST | `/api/v1/auth/password/forgot` | Send a password-reset email |
+| POST | `/api/v1/auth/password/reset` | Set a password with a reset token |
+| GET/POST/PATCH/DELETE | `/api/v1/transactions` | List and manage transactions |
+| GET/POST/PUT/DELETE | `/api/v1/accounts` | Manage financial accounts |
+| GET/POST/PUT/DELETE | `/api/v1/budgets` | Manage monthly budgets |
+| GET/POST/PUT/DELETE | `/api/v1/savings-goals` | Manage savings goals |
+| GET/POST/PUT/DELETE | `/api/v1/money-journal` | Manage journal entries |
+| GET/POST/PUT/DELETE | `/api/v1/calendar-events` | Manage calendar events |
+| GET | `/api/v1/dashboard`, `/api/v1/reports` | Dashboard and report summaries |
 
-## Transaction body
-
-```json
-{
-  "title": "Groceries",
-  "amount": 3800,
-  "type": "expense",
-  "category": "Food & Drinks",
-  "date": "2026-11-23",
-  "account": "Cash Wallet",
-  "paymentMethod": "Cash",
-  "notes": "",
-  "accountId": null,
-  "transferAccountId": null,
-  "transferAccount": null
-}
-```
-
-Validation and database RLS protect required fields, amounts, dates, and user ownership.
-
-## Secure provider secrets
-
-Live adapters must keep provider authorization tokens in the backend only. The optional
-`SUPABASE_SERVICE_ROLE_KEY` and `CONNECTION_TOKEN_ENCRYPTION_KEY` values enable server-side
-encrypted secret storage. Never place either value in `VITE_*` variables or browser code.
+Fresh PostgreSQL schema only; existing Supabase users and financial data are not imported.

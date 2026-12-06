@@ -1,9 +1,7 @@
-﻿import { isDemoMode, isSupabaseConfigured, supabase } from './supabaseClient.js'
 import { sampleFinancialCalendarEvents } from './financialCalendarData.js'
+import { apiRequest, isDemoMode } from './apiClient.js'
 
 const storageKey = 'finance-tracker.financialCalendar.v1'
-const eventColumns =
-  'id,title,event_type,event_date,amount,recurrence,repeat_until,remind_before_days,notes,completed_dates,created_at,updated_at'
 const eventTypeValues = [
   'bill',
   'rent',
@@ -17,13 +15,8 @@ const eventTypeValues = [
 const recurrenceValues = ['none', 'daily', 'weekly', 'monthly', 'yearly']
 const reminderValues = [null, 0, 1, 3, 7]
 
-function requireSupabaseUser(userId) {
-  if (!isSupabaseConfigured || !supabase) {
-    throw new Error('Supabase is not configured for this deployment.')
-  }
-  if (!userId) {
-    throw new Error('Sign in before accessing your financial calendar.')
-  }
+function requireBackendUser(userId) {
+  if (!userId) throw new Error('Sign in before accessing your financial calendar.')
 }
 
 function loadDemoEvents() {
@@ -69,20 +62,6 @@ function mapEvent(row) {
   }
 }
 
-function mapEventToRow(event, userId) {
-  return {
-    user_id: userId,
-    title: event.title.trim(),
-    event_type: event.eventType,
-    event_date: event.eventDate,
-    amount: event.amount,
-    recurrence: event.recurrence,
-    repeat_until: event.repeatUntil || null,
-    remind_before_days: event.remindBeforeDays,
-    notes: event.notes.trim(),
-  }
-}
-
 export async function getFinancialCalendarEvents({ userId, from, to, signal }) {
   if (!from || !to || from > to) {
     throw new Error('Choose a valid calendar date range.')
@@ -99,18 +78,9 @@ export async function getFinancialCalendarEvents({ userId, from, to, signal }) {
       .sort((left, right) => left.eventDate.localeCompare(right.eventDate))
   }
 
-  requireSupabaseUser(userId)
-  let request = supabase.rpc('list_financial_calendar_events', {
-    p_from: from,
-    p_to: to,
-  })
-  if (signal) request = request.abortSignal(signal)
-
-  const { data, error } = await request
-  if (error) throw error
-  if (!Array.isArray(data)) {
-    throw new Error('The financial calendar returned an unsupported response.')
-  }
+  requireBackendUser(userId)
+  const params = new URLSearchParams({ from, to })
+  const { data } = await apiRequest(`/calendar-events?${params}`, { signal })
   return data.map(mapEvent)
 }
 
@@ -153,23 +123,24 @@ export async function saveFinancialCalendarEvent(event, userId, previousEvent) {
     return savedEvent
   }
 
-  requireSupabaseUser(userId)
-  const row = mapEventToRow(event, userId)
-  if (previousEvent) delete row.user_id
-  const result = previousEvent
-    ? await supabase
-        .from('financial_calendar_events')
-        .update(row)
-        .eq('id', previousEvent.id)
-        .select(eventColumns)
-        .single()
-    : await supabase
-        .from('financial_calendar_events')
-        .insert(row)
-        .select(eventColumns)
-        .single()
-  if (result.error) throw result.error
-  return mapEvent(result.data)
+  requireBackendUser(userId)
+  const { data } = await apiRequest(
+    previousEvent ? `/calendar-events/${previousEvent.id}` : '/calendar-events',
+    {
+      method: previousEvent ? 'PUT' : 'POST',
+      body: {
+        title: event.title.trim(),
+        eventType: event.eventType,
+        eventDate: event.eventDate,
+        amount: event.amount,
+        recurrence: event.recurrence,
+        repeatUntil: event.repeatUntil || null,
+        remindBeforeDays: event.remindBeforeDays,
+        notes: event.notes.trim(),
+      },
+    },
+  )
+  return mapEvent(data)
 }
 
 export async function deleteFinancialCalendarEvent(event, userId) {
@@ -178,14 +149,8 @@ export async function deleteFinancialCalendarEvent(event, userId) {
     return
   }
 
-  requireSupabaseUser(userId)
-  const { error } = await supabase
-    .from('financial_calendar_events')
-    .delete()
-    .eq('id', event.id)
-    .select('id')
-    .single()
-  if (error) throw error
+  requireBackendUser(userId)
+  await apiRequest(`/calendar-events/${event.id}`, { method: 'DELETE' })
 }
 
 export async function setFinancialCalendarOccurrencePaid(
@@ -215,11 +180,9 @@ export async function setFinancialCalendarOccurrencePaid(
     return
   }
 
-  requireSupabaseUser(userId)
-  const { error } = await supabase.rpc('set_financial_calendar_occurrence_paid', {
-    p_event_id: event.id,
-    p_occurrence_date: occurrenceDate,
-    p_is_paid: isPaid,
+  requireBackendUser(userId)
+  await apiRequest(`/calendar-events/${event.id}/occurrences`, {
+    method: 'PATCH',
+    body: { date: occurrenceDate, isPaid },
   })
-  if (error) throw error
 }

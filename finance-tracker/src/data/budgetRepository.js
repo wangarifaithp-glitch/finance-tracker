@@ -1,4 +1,4 @@
-﻿import { isDemoMode, isSupabaseConfigured, supabase } from './supabaseClient.js'
+import { apiRequest, isDemoMode } from './apiClient.js'
 
 const STORAGE_KEY = 'finance-tracker.budgets.v1'
 
@@ -7,8 +7,7 @@ const demoBudgets = [
   { id: 'demo-transport', name: 'Transport', amount: 8000, spent: 4800, warningPercentage: 85, periodMonth: '2026-11-01', categoryId: null },
 ]
 
-function requireSupabaseUser(userId) {
-  if (!isSupabaseConfigured || !supabase) throw new Error('Supabase is not configured.')
+function requireBackendUser(userId) {
   if (!userId) throw new Error('Sign in before accessing budgets.')
 }
 
@@ -20,39 +19,18 @@ export async function getBudgets(userId, periodMonth, signal) {
       return demoBudgets
     }
   }
-  requireSupabaseUser(userId)
-  let query = supabase
-    .from('budgets')
-    .select('id,name,amount,period_month,warning_percentage,category_id,categories(name)')
-    .eq('period_month', periodMonth)
-    .order('name')
-  if (signal) query = query.abortSignal(signal)
-  const { data, error } = await query
-  if (error) throw error
-
-  const monthEnd = new Date(`${periodMonth}T00:00:00`)
-  monthEnd.setMonth(monthEnd.getMonth() + 1)
-  const nextMonth = monthEnd.toISOString().slice(0, 10)
-  let transactionQuery = supabase
-    .from('transactions')
-    .select('amount,category')
-    .eq('type', 'expense')
-    .gte('date', periodMonth)
-    .lt('date', nextMonth)
-  if (signal) transactionQuery = transactionQuery.abortSignal(signal)
-  const { data: transactions, error: transactionError } = await transactionQuery
-  if (transactionError) throw transactionError
+  requireBackendUser(userId)
+  const { data } = await apiRequest(
+    `/budgets?month=${encodeURIComponent(periodMonth)}`,
+    { signal },
+  )
 
   return (data || []).map((row) => {
-    const categoryName = row.categories?.name
-    const spent = (transactions || [])
-      .filter((transaction) => !categoryName || transaction.category === categoryName)
-      .reduce((total, transaction) => total + Number(transaction.amount), 0)
     return {
       id: row.id,
       name: row.name,
       amount: Number(row.amount),
-      spent,
+      spent: Number(row.spent),
       warningPercentage: row.warning_percentage,
       periodMonth: row.period_month,
       categoryId: row.category_id,
@@ -69,15 +47,8 @@ export async function getCategories(userId, signal) {
       { id: 'shopping', name: 'Shopping', type: 'expense' },
     ]
   }
-  requireSupabaseUser(userId)
-  let query = supabase
-    .from('categories')
-    .select('id,name,type')
-    .eq('type', 'expense')
-    .order('name')
-  if (signal) query = query.abortSignal(signal)
-  const { data, error } = await query
-  if (error) throw error
+  requireBackendUser(userId)
+  const { data } = await apiRequest('/categories?type=expense', { signal })
   return data || []
 }
 
@@ -94,21 +65,21 @@ export async function saveBudget(budget, userId, previousBudget) {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
     return saved
   }
-  requireSupabaseUser(userId)
-  const row = {
-    user_id: userId,
-    name: budget.name,
-    amount: budget.amount,
-    period_month: budget.periodMonth,
-    warning_percentage: budget.warningPercentage,
-    category_id: budget.categoryId || null,
-  }
-  if (previousBudget) delete row.user_id
-  const result = previousBudget
-    ? await supabase.from('budgets').update(row).eq('id', previousBudget.id).select().single()
-    : await supabase.from('budgets').insert(row).select().single()
-  if (result.error) throw result.error
-  return { ...budget, id: result.data.id }
+  requireBackendUser(userId)
+  const { data } = await apiRequest(
+    previousBudget ? `/budgets/${previousBudget.id}` : '/budgets',
+    {
+      method: previousBudget ? 'PUT' : 'POST',
+      body: {
+        name: budget.name,
+        amount: budget.amount,
+        periodMonth: budget.periodMonth,
+        warningPercentage: budget.warningPercentage,
+        categoryId: budget.categoryId || null,
+      },
+    },
+  )
+  return { ...budget, id: data.id }
 }
 
 export async function deleteBudget(budget, userId) {
@@ -117,7 +88,6 @@ export async function deleteBudget(budget, userId) {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(budgets.filter((item) => item.id !== budget.id)))
     return
   }
-  requireSupabaseUser(userId)
-  const { error } = await supabase.from('budgets').delete().eq('id', budget.id)
-  if (error) throw error
+  requireBackendUser(userId)
+  await apiRequest(`/budgets/${budget.id}`, { method: 'DELETE' })
 }

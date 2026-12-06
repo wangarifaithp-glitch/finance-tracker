@@ -4,12 +4,9 @@ import {
   loadDemoFinancialAccounts,
   saveDemoFinancialAccounts,
 } from './financialAccountData.js'
-import { isDemoMode, isSupabaseConfigured, supabase } from './supabaseClient.js'
+import { apiRequest, isDemoMode } from './apiClient.js'
 
-function requireSupabaseUser(userId) {
-  if (!isSupabaseConfigured || !supabase) {
-    throw new Error('Supabase is not configured for this deployment.')
-  }
+function requireBackendUser(userId) {
   if (!userId) throw new Error('Sign in before accessing accounts.')
 }
 
@@ -49,11 +46,8 @@ export async function getFinancialAccounts(userId, signal) {
     return accounts.map((account) => summarizeDemoAccount(account, transactions))
   }
 
-  requireSupabaseUser(userId)
-  let query = supabase.rpc('get_financial_accounts')
-  if (signal) query = query.abortSignal(signal)
-  const { data, error } = await query
-  if (error) throw error
+  requireBackendUser(userId)
+  const { data } = await apiRequest('/accounts', { signal })
 
   return (data || []).map((account) => ({
     id: account.id,
@@ -122,39 +116,26 @@ export async function saveFinancialAccount(account, userId, previousAccount) {
     return savedAccount
   }
 
-  requireSupabaseUser(userId)
-  const row = {
-    user_id: userId,
-    name,
-    account_type: account.accountType,
-    currency: account.currency || 'KES',
-    opening_balance: account.openingBalance,
-  }
-  const result = isEditing
-    ? await supabase
-        .from('financial_accounts')
-        .update(row)
-        .eq('id', previousAccount.id)
-        .select('id,name,account_type,currency,opening_balance')
-        .single()
-    : await supabase
-        .from('financial_accounts')
-        .insert(row)
-        .select('id,name,account_type,currency,opening_balance')
-        .single()
-  if (result.error) {
-    if (result.error.code === '23505') {
-      throw new Error('An account with that name already exists.')
-    }
-    throw result.error
-  }
+  requireBackendUser(userId)
+  const { data } = await apiRequest(
+    isEditing ? `/accounts/${previousAccount.id}` : '/accounts',
+    {
+      method: isEditing ? 'PUT' : 'POST',
+      body: {
+        name,
+        accountType: account.accountType,
+        currency: account.currency || 'KES',
+        openingBalance: account.openingBalance,
+      },
+    },
+  )
 
   return {
-    id: result.data.id,
-    name: result.data.name,
-    accountType: result.data.account_type,
-    currency: result.data.currency,
-    openingBalance: Number(result.data.opening_balance),
+    id: data.id,
+    name: data.name,
+    accountType: data.account_type,
+    currency: data.currency,
+    openingBalance: Number(data.opening_balance),
   }
 }
 
@@ -178,10 +159,6 @@ export async function deleteFinancialAccount(account, userId) {
     return
   }
 
-  requireSupabaseUser(userId)
-  const { error } = await supabase
-    .from('financial_accounts')
-    .delete()
-    .eq('id', account.id)
-  if (error) throw error
+  requireBackendUser(userId)
+  await apiRequest(`/accounts/${account.id}`, { method: 'DELETE' })
 }

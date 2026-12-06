@@ -1,11 +1,7 @@
 import { sampleTransactions } from './transactionData.js'
 import { loadTransactions, saveTransactions } from './transactionStorage.js'
 import { loadDemoFinancialAccounts } from './financialAccountData.js'
-import { isDemoMode, isSupabaseConfigured, supabase } from './supabaseClient.js'
-
-const receiptBucket = 'transaction-receipts'
-const selectedColumns =
-  'id,title,description,merchant,amount,original_amount,original_currency,type,category,date,posted_date,transaction_status,provider,provider_reference,source,reconciliation_status,account,account_id,transfer_account,transfer_account_id,payment_method,notes,receipt_path,receipt_name,receipt_type,imported_at'
+import { apiRequest, isDemoMode } from './apiClient.js'
 
 function calculateDemoSummary(transactions) {
   return transactions.reduce(
@@ -97,23 +93,18 @@ function mapTransaction(row) {
     conversionDate: row.conversion_date || '',
     reconciliationStatus: row.reconciliation_status || 'manual',
     importedAt: row.imported_at || '',
-    receipt: row.receipt_path
+    receipt: row.receipt_name
       ? {
           name: row.receipt_name,
           type: row.receipt_type,
-          path: row.receipt_path,
+          path: row.id,
         }
       : null,
   }
 }
 
-function requireSupabaseUser(userId) {
-  if (!isSupabaseConfigured || !supabase) {
-    throw new Error('Supabase is not configured for this deployment.')
-  }
-  if (!userId) {
-    throw new Error('Sign in before accessing transactions.')
-  }
+function requireBackendUser(userId) {
+  if (!userId) throw new Error('Sign in before accessing transactions.')
 }
 
 export async function getTransactionPage({
@@ -137,66 +128,32 @@ export async function getTransactionPage({
     }
   }
 
-  requireSupabaseUser(userId)
-  let query = supabase
-    .from('transactions')
-    .select(selectedColumns, { count: 'planned' })
+  requireBackendUser(userId)
+  const query = new URLSearchParams({ page: String(page), pageSize: String(pageSize) })
+  if (filters.type) query.set('type', filters.type)
+  if (filters.category) query.set('category', filters.category)
+  if (filters.provider) query.set('provider', filters.provider)
+  if (filters.currency) query.set('currency', filters.currency)
+  if (filters.source) query.set('source', filters.source)
+  if (filters.account) query.set('account', filters.account)
+  if (filters.from) query.set('from', filters.from)
+  if (filters.to) query.set('to', filters.to)
+  if (filters.sort) query.set('sort', filters.sort)
+  if (search.trim()) query.set('search', search.trim())
 
-  if (filters.type) query = query.eq('type', filters.type)
-  if (filters.category) query = query.eq('category', filters.category)
-  if (filters.provider) query = query.eq('provider', filters.provider)
-  if (filters.currency) query = query.eq('original_currency', filters.currency)
-  if (filters.source) query = query.eq('source', filters.source)
-  if (filters.account) {
-    query = query.or(
-      `account_id.eq.${filters.account},transfer_account_id.eq.${filters.account}`,
-    )
-  }
-  if (filters.from) query = query.gte('date', filters.from)
-  if (filters.to) query = query.lte('date', filters.to)
-  if (search.trim()) {
-    query = query.textSearch('search_document', search.trim(), {
-      config: 'simple',
-      type: 'websearch',
-    })
-  }
-
-  const sortBy =
-    filters.sort === 'amount-high' || filters.sort === 'amount-low'
-      ? 'amount'
-      : filters.sort === 'title'
-        ? 'title'
-        : 'date'
-  const ascending =
-    filters.sort === 'oldest' || filters.sort === 'amount-low' || filters.sort === 'title'
-  const start = (page - 1) * pageSize
-  query = query
-    .order(sortBy, { ascending })
-    .order('id', { ascending })
-    .range(start, start + pageSize)
-  if (signal) query = query.abortSignal(signal)
-
-  const { data, count, error } = await query
-  if (error) throw error
-
-  const { data: summaryRow, error: summaryError } = await supabase
-    .from('transaction_summaries')
-    .select('total_income,total_expenses,transaction_count')
-    .eq('user_id', userId)
-    .maybeSingle()
-  if (summaryError) throw summaryError
-
-  const hasNext = (data || []).length > pageSize
-  const estimatedCount = Math.max(count ?? 0, start + (data || []).length)
+  const { data, pagination, summary } = await apiRequest(
+    `/transactions?${query.toString()}`,
+    { signal },
+  )
   return {
-    transactions: (data || []).slice(0, pageSize).map(mapTransaction),
-    totalCount: estimatedCount,
-    countIsApproximate: true,
-    hasNext,
+    transactions: (data || []).map(mapTransaction),
+    totalCount: pagination.totalCount,
+    countIsApproximate: false,
+    hasNext: pagination.hasNext,
     summary: {
-      totalIncome: Number(summaryRow?.total_income || 0),
-      totalExpenses: Number(summaryRow?.total_expenses || 0),
-      transactionCount: Number(summaryRow?.transaction_count || 0),
+      totalIncome: Number(summary.total_income || 0),
+      totalExpenses: Number(summary.total_expenses || 0),
+      transactionCount: Number(summary.transaction_count || 0),
     },
   }
 }
@@ -229,73 +186,22 @@ export async function getAccountTransactionPage({
     }
   }
 
-  requireSupabaseUser(userId)
-  let query = supabase
-    .from('transactions')
-    .select(selectedColumns, { count: 'planned' })
-    .or(`account_id.eq.${account.id},transfer_account_id.eq.${account.id}`)
-    .order('date', { ascending: false })
-    .order('id', { ascending: false })
-  const start = (page - 1) * pageSize
-  query = query.range(start, start + pageSize)
-  if (signal) query = query.abortSignal(signal)
-  const { data, count, error } = await query
-  if (error) throw error
-
-  const hasNext = (data || []).length > pageSize
-  return {
-    transactions: (data || []).slice(0, pageSize).map(mapTransaction),
-    totalCount: Math.max(count ?? 0, start + (data || []).length),
-    hasNext,
-    countIsApproximate: true,
-  }
-}
-
-function mapTransactionToRow(transaction, userId, receipt) {
-  return {
-    id: transaction.id,
-    user_id: userId,
-    title: transaction.title,
-    amount: transaction.amount,
-    type: transaction.type,
-    category: transaction.category,
-    date: transaction.date,
-    account: transaction.account,
-    account_id: transaction.accountId || null,
-    transfer_account: transaction.transferAccount || null,
-    transfer_account_id: transaction.transferAccountId || null,
-    payment_method: transaction.paymentMethod,
-    notes: transaction.notes,
-    original_amount: transaction.originalAmount || transaction.amount,
-    original_currency: transaction.originalCurrency || 'KES',
-    converted_amount: transaction.amount,
-    reporting_currency: transaction.reportingCurrency || 'KES',
-    conversion_rate: transaction.conversionRate || 1,
-    conversion_date: transaction.conversionDate || transaction.date,
-    receipt_path: receipt?.path || null,
-    receipt_name: receipt?.name || null,
-    receipt_type: receipt?.type || null,
-  }
-}
-
-async function uploadReceipt(userId, transactionId, receipt) {
-  const response = await fetch(receipt.dataUrl)
-  if (!response.ok) throw new Error('The receipt could not be prepared for upload.')
-  const file = await response.blob()
-  const safeName = receipt.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-80) || 'receipt'
-  const path = `${userId}/${transactionId}/${globalThis.crypto.randomUUID()}-${safeName}`
-  const { error } = await supabase.storage.from(receiptBucket).upload(path, file, {
-    contentType: receipt.type,
-    upsert: false,
+  requireBackendUser(userId)
+  const query = new URLSearchParams({
+    account: account.id,
+    page: String(page),
+    pageSize: String(pageSize),
   })
-  if (error) throw error
-  return { name: receipt.name, type: receipt.type, path }
-}
-
-async function removeReceipt(path) {
-  if (!path) return null
-  const { error } = await supabase.storage.from(receiptBucket).remove([path])
-  return error
+  const { data, pagination } = await apiRequest(
+    `/transactions?${query.toString()}`,
+    { signal },
+  )
+  return {
+    transactions: (data || []).map(mapTransaction),
+    totalCount: pagination.totalCount,
+    hasNext: pagination.hasNext,
+    countIsApproximate: false,
+  }
 }
 
 export async function saveTransaction(transaction, userId, previousTransaction) {
@@ -315,46 +221,52 @@ export async function saveTransaction(transaction, userId, previousTransaction) 
     return { warning: '' }
   }
 
-  requireSupabaseUser(userId)
-  const oldReceiptPath = previousTransaction?.receipt?.path || null
-  let receipt = transaction.receipt
-  let uploadedReceiptPath = null
-
-  if (receipt?.dataUrl) {
-    receipt = await uploadReceipt(userId, transaction.id, receipt)
-    uploadedReceiptPath = receipt.path
+  requireBackendUser(userId)
+  const receipt = transaction.receipt
+  const body = {
+    title: transaction.title,
+    description: transaction.description || transaction.title,
+    merchant: transaction.merchant || '',
+    amount: transaction.amount,
+    originalAmount: transaction.originalAmount || transaction.amount,
+    originalCurrency: transaction.originalCurrency || 'KES',
+    convertedAmount: transaction.amount,
+    reportingCurrency: transaction.reportingCurrency || 'KES',
+    conversionRate: transaction.conversionRate || 1,
+    conversionDate: transaction.conversionDate || transaction.date,
+    type: transaction.type,
+    category: transaction.category,
+    date: transaction.date,
+    postedDate: transaction.postedDate || transaction.date,
+    transactionStatus: transaction.transactionStatus || 'posted',
+    provider: transaction.provider || null,
+    providerReference: transaction.providerReference || null,
+    source: transaction.source || 'manual',
+    reconciliationStatus: transaction.reconciliationStatus || 'manual',
+    account: transaction.account,
+    accountId: transaction.accountId || null,
+    transferAccount: transaction.transferAccount || null,
+    transferAccountId: transaction.transferAccountId || null,
+    paymentMethod: transaction.paymentMethod,
+    notes: transaction.notes || '',
+    ...(receipt?.dataUrl
+      ? {
+          receiptName: receipt.name,
+          receiptType: receipt.type,
+          receiptData: receipt.dataUrl.split(',')[1],
+        }
+      : previousTransaction?.receipt && !receipt
+        ? { receiptName: null, receiptType: null, receiptData: null }
+        : {}),
   }
-
-  const row = mapTransactionToRow(transaction, userId, receipt)
-  const result = isEditing
-    ? await supabase
-        .from('transactions')
-        .update(row)
-        .eq('id', transaction.id)
-        .select(selectedColumns)
-        .single()
-    : await supabase.from('transactions').insert(row).select(selectedColumns).single()
-
-  if (result.error) {
-    if (uploadedReceiptPath) {
-      const cleanupError = await removeReceipt(uploadedReceiptPath)
-      if (cleanupError) {
-        console.error('Unable to remove a receipt uploaded for a failed transaction save.', cleanupError)
-      }
-    }
-    throw result.error
-  }
-
-  let warning = ''
-  if (oldReceiptPath && oldReceiptPath !== receipt?.path) {
-    const cleanupError = await removeReceipt(oldReceiptPath)
-    if (cleanupError) {
-      console.error('Transaction saved, but the replaced receipt could not be removed.', cleanupError)
-      warning = 'Transaction saved, but its previous receipt could not be removed.'
-    }
-  }
-
-  return { transaction: mapTransaction(result.data), warning }
+  const result = await apiRequest(
+    isEditing ? `/transactions/${transaction.id}` : '/transactions',
+    {
+      method: isEditing ? 'PATCH' : 'POST',
+      body,
+    },
+  )
+  return { transaction: mapTransaction(result.data), warning: '' }
 }
 
 export async function deleteTransaction(transaction, userId) {
@@ -364,31 +276,14 @@ export async function deleteTransaction(transaction, userId) {
     return { warning: '' }
   }
 
-  requireSupabaseUser(userId)
-  const { data, error } = await supabase
-    .from('transactions')
-    .delete()
-    .eq('id', transaction.id)
-    .select('id,receipt_path')
-    .single()
-  if (error) throw error
-
-  const cleanupError = await removeReceipt(data.receipt_path)
-  if (cleanupError) {
-    console.error('Transaction deleted, but its receipt could not be removed.', cleanupError)
-    return { warning: 'Transaction deleted, but its receipt file could not be removed.' }
-  }
-
+  requireBackendUser(userId)
+  await apiRequest(`/transactions/${transaction.id}`, { method: 'DELETE' })
   return { warning: '' }
 }
 
 export async function getTransactionReceiptUrl(receipt) {
   if (receipt?.dataUrl) return receipt.dataUrl
-  if (!receipt?.path || !supabase) return null
-
-  const { data, error } = await supabase.storage
-    .from(receiptBucket)
-    .createSignedUrl(receipt.path, 60 * 60)
-  if (error) throw error
-  return data.signedUrl
+  if (!receipt?.path) return null
+  const { data } = await apiRequest(`/transactions/${receipt.path}/receipt`)
+  return `data:${data.type};base64,${data.data}`
 }

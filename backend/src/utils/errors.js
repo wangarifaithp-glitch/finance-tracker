@@ -3,5 +3,6 @@ export class AppError extends Error {
     super(message)
     this.status = status
     this.code = code
+    this.expose = status < 500 || status === 503
   }
 }

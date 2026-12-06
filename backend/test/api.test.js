@@ -25,12 +25,25 @@ test('health endpoint reports backend status', async () => {
   })
 })
 
-test('protected endpoints require a bearer token', async () => {
+test('protected endpoints require an authenticated cookie session', async () => {
   await withServer(async (baseUrl) => {
-    const response = await fetch(`${baseUrl}/api/v1/financial/summary`)
+    const response = await fetch(`${baseUrl}/api/v1/profile`)
     assert.equal(response.status, 401)
     const body = await response.json()
     assert.equal(body.error.code, 'REQUEST_ERROR')
+  })
+})
+
+test('signup validates input before accessing the database', async () => {
+  await withServer(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/v1/auth/signup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'not-an-email', password: 'short' }),
+    })
+    assert.equal(response.status, 400)
+    const body = await response.json()
+    assert.equal(body.error.code, 'VALIDATION_ERROR')
   })
 })
 

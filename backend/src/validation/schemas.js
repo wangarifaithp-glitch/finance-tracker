@@ -31,6 +31,9 @@ export const transactionListSchema = z.object({
     provider: z.enum(['mpesa','equity','kcb','cooperative','visa','mastercard','paypal']).optional(),
     currency: z.string().regex(/^[A-Z]{3}$/).optional(),
     source: z.enum(['manual','imported','mpesa','bank','paypal','card']).optional(),
+    account: z.string().uuid().optional(),
+    search: z.string().trim().max(200).optional(),
+    sort: z.enum(['newest', 'oldest', 'amount-high', 'amount-low', 'title']).optional(),
     from: isoDate.optional(),
     to: isoDate.optional(),
   }).refine(
@@ -53,6 +56,23 @@ const transactionFields = z.object({
   accountId: z.string().uuid().optional().nullable(),
   transferAccountId: z.string().uuid().optional().nullable(),
   transferAccount: z.string().trim().max(80).optional().nullable(),
+  description: z.string().max(500).optional(),
+  merchant: z.string().max(120).optional(),
+  originalAmount: z.coerce.number().positive().finite().optional(),
+  originalCurrency: z.string().regex(/^[A-Z]{3}$/).optional(),
+  convertedAmount: z.coerce.number().positive().finite().optional(),
+  reportingCurrency: z.string().regex(/^[A-Z]{3}$/).optional(),
+  conversionRate: z.coerce.number().positive().finite().optional().nullable(),
+  conversionDate: isoDate.optional().nullable(),
+  postedDate: isoDate.optional().nullable(),
+  transactionStatus: z.enum(['pending', 'posted', 'reversed']).optional(),
+  provider: z.enum(['mpesa','equity','kcb','cooperative','visa','mastercard','paypal']).optional().nullable(),
+  providerReference: z.string().max(255).optional().nullable(),
+  source: z.enum(['manual','imported','mpesa','bank','paypal','card']).optional(),
+  reconciliationStatus: z.string().max(40).optional(),
+  receiptName: z.string().max(120).optional().nullable(),
+  receiptType: z.enum(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']).optional().nullable(),
+  receiptData: z.string().max(1400000).optional().nullable(),
 })
 
 export const createTransactionSchema = z.object({

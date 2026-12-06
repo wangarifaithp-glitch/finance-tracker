@@ -1,108 +1,134 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { isDemoMode, isSupabaseConfigured, supabase } from '../data/supabaseClient.js'
+import {
+  apiBaseUrl,
+  apiRequest,
+  isBackendConfigured,
+  isDemoMode,
+} from '../data/apiClient.js'
 import { AuthContext } from './authContext.js'
 
 export function AuthProvider({ children }) {
   const [session, setSession] = useState(null)
-  const [isLoading, setIsLoading] = useState(isSupabaseConfigured)
+  const [isLoading, setIsLoading] = useState(isBackendConfigured && !isDemoMode)
   const [sessionError, setSessionError] = useState('')
 
   useEffect(() => {
-    if (!supabase) return undefined
+    if (!isBackendConfigured || isDemoMode) return undefined
 
     let active = true
-    const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      if (active) {
-        setSession(nextSession)
-        setIsLoading(false)
-        setSessionError('')
-      }
-    })
-
-    supabase.auth
-      .getSession()
-      .then(({ data: sessionData, error }) => {
-        if (!active) return
-        if (error) {
-          console.error('Unable to restore the Supabase session.', error)
-          setSessionError('Your session could not be restored. Please sign in again.')
-        } else {
-          setSession(sessionData.session)
-        }
-        setIsLoading(false)
+    apiRequest('/auth/session')
+      .then(({ data }) => {
+        if (active) setSession(data?.user ? { user: data.user } : null)
       })
       .catch((error) => {
         if (!active) return
-        console.error('Unable to restore the Supabase session.', error)
-        setSessionError('Your session could not be restored. Please sign in again.')
-        setIsLoading(false)
+        if (error.status !== 401) {
+          console.error('Unable to restore the Finance Tracker session.', error)
+          setSessionError(error.message || 'Your session could not be restored.')
+        }
+        setSession(null)
+      })
+      .finally(() => {
+        if (active) setIsLoading(false)
       })
 
     return () => {
       active = false
-      data.subscription.unsubscribe()
     }
   }, [])
 
   const signIn = useCallback(async (email, password) => {
-    if (!supabase) return { error: new Error('Supabase is not configured.') }
-    const { data, error } = await supabase.auth.signInWithPassword({ email, password })
-    return { data, error }
+    try {
+      const { data } = await apiRequest('/auth/login', {
+        method: 'POST',
+        body: { email, password },
+      })
+      setSession(data.session)
+      return { data, error: null }
+    } catch (error) {
+      return { data: null, error }
+    }
   }, [])
 
   const signUp = useCallback(async (email, password, metadata = {}) => {
-    if (!supabase) return { error: new Error('Supabase is not configured.') }
-    const { data, error } = await supabase.auth.signUp({
-      email,
-      password,
-      options: { data: metadata },
-    })
-    return { data, error }
+    try {
+      const { data } = await apiRequest('/auth/signup', {
+        method: 'POST',
+        body: { email, password, fullName: metadata.full_name || '' },
+      })
+      setSession(data.session)
+      return { data, error: null }
+    } catch (error) {
+      return { data: null, error }
+    }
   }, [])
 
   const signOut = useCallback(async () => {
-    if (!supabase) return { error: new Error('Supabase is not configured.') }
-    return supabase.auth.signOut()
+    try {
+      await apiRequest('/auth/logout', { method: 'POST', body: {} })
+      setSession(null)
+      return { error: null }
+    } catch (error) {
+      return { error }
+    }
   }, [])
 
   const signInWithOAuth = useCallback(async (provider) => {
-    if (!supabase) return { error: new Error('Supabase is not configured.') }
-    return supabase.auth.signInWithOAuth({
-      provider,
-      options: {
-        redirectTo: `${window.location.origin}/`,
-      },
-    })
+    if (!['google', 'apple'].includes(provider)) {
+      return { error: new Error('Authentication provider is not supported.') }
+    }
+    if (!apiBaseUrl) return { error: new Error('The backend URL is not configured.') }
+    window.location.assign(
+      `${apiBaseUrl.replace(/\/$/, '')}/api/v1/auth/oauth/${provider}`,
+    )
+    return { error: null }
   }, [])
 
   const resetPasswordForEmail = useCallback(async (email) => {
-    if (!supabase) return { error: new Error('Supabase is not configured.') }
-    return supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${window.location.origin}/reset-password`,
-    })
+    try {
+      const result = await apiRequest('/auth/password/forgot', {
+        method: 'POST',
+        body: { email },
+      })
+      return { data: result.data, error: null }
+    } catch (error) {
+      return { data: null, error }
+    }
+  }, [])
+
+  const updatePassword = useCallback(async (password, resetToken = '') => {
+    try {
+      const result = await apiRequest(
+        resetToken ? '/auth/password/reset' : '/auth/password/update',
+        {
+          method: 'POST',
+          body: resetToken ? { password, token: resetToken } : { password },
+        },
+      )
+      return { data: result.data, error: null }
+    } catch (error) {
+      return { data: null, error }
+    }
   }, [])
 
   const updateProfile = useCallback(async ({ fullName, email, avatarUrl }) => {
-    if (!supabase) return { error: new Error('Supabase is not configured.') }
-    const metadata = {}
-    if (fullName !== undefined) metadata.full_name = fullName
-    if (avatarUrl !== undefined) metadata.avatar_url = avatarUrl
-    return supabase.auth.updateUser({
-      ...(email ? { email } : {}),
-      data: metadata,
-    })
-  }, [])
-
-  const updatePassword = useCallback(async (password) => {
-    if (!supabase) return { error: new Error('Supabase is not configured.') }
-    return supabase.auth.updateUser({ password })
+    try {
+      const { data } = await apiRequest('/profile', {
+        method: 'PUT',
+        body: { fullName, email, avatarUrl },
+      })
+      if (data.user) setSession((current) => ({ ...current, user: data.user }))
+      return { data, error: null }
+    } catch (error) {
+      return { data: null, error }
+    }
   }, [])
 
   const value = useMemo(
     () => ({
       isDemoMode,
       isLoading,
-      isSupabaseConfigured,
+      isBackendConfigured,
       session,
       sessionError,
       signIn,

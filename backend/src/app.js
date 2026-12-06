@@ -1,18 +1,20 @@
 import cors from 'cors'
+import cookieParser from 'cookie-parser'
 import express from 'express'
 import helmet from 'helmet'
 import rateLimit from 'express-rate-limit'
 import { env } from './config/env.js'
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js'
+import authRoutes from './routes/authRoutes.js'
 import financialRoutes from './routes/financialRoutes.js'
 import healthRoutes from './routes/healthRoutes.js'
 import transactionRoutes from './routes/transactionRoutes.js'
-import connectionRoutes from './routes/connectionRoutes.js'
-import webhookRoutes from './routes/webhookRoutes.js'
+import userDataRoutes from './routes/userDataRoutes.js'
 
 export function createApp() {
   const app = express()
 
+  app.set('trust proxy', 1)
   app.disable('x-powered-by')
   app.use(helmet())
   app.use(
@@ -25,11 +27,12 @@ export function createApp() {
     }),
   )
   app.use(express.json({
-    limit: '100kb',
+    limit: '2mb',
     verify: (req, _res, buffer) => {
       req.rawBody = buffer
     },
   }))
+  app.use(cookieParser())
   app.use(
     rateLimit({
       windowMs: env.rateLimitWindowMs,
@@ -46,10 +49,10 @@ export function createApp() {
   )
 
   app.use('/health', healthRoutes)
+  app.use('/api/v1/auth', authRoutes)
   app.use('/api/v1/financial', financialRoutes)
   app.use('/api/v1/transactions', transactionRoutes)
-  app.use('/api/v1/connections', connectionRoutes)
-  app.use('/api/v1/webhooks', webhookRoutes)
+  app.use('/api/v1', userDataRoutes)
 
   app.use(notFoundHandler)
   app.use(errorHandler)

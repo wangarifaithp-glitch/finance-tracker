@@ -9,15 +9,10 @@ import {
 import { getSavingsGoals } from './savingsGoalRepository.js'
 import { sampleTransactions } from './transactionData.js'
 import { loadTransactions } from './transactionStorage.js'
-import { isDemoMode, isSupabaseConfigured, supabase } from './supabaseClient.js'
+import { apiRequest, isDemoMode } from './apiClient.js'
 
-function requireSupabaseUser(userId) {
-  if (!isSupabaseConfigured || !supabase) {
-    throw new Error('Supabase is not configured for this deployment.')
-  }
-  if (!userId) {
-    throw new Error('Sign in before accessing financial reports.')
-  }
+function requireBackendUser(userId) {
+  if (!userId) throw new Error('Sign in before accessing financial reports.')
 }
 
 function calculateTotals(transactions) {
@@ -161,16 +156,8 @@ export async function getFinancialReport({ userId, from, to, groupBy, signal }) 
     return calculateDemoReport(transactions, goals, from, to, groupBy)
   }
 
-  requireSupabaseUser(userId)
-  let query = supabase.rpc('get_financial_report', {
-    p_from: from,
-    p_to: to,
-    p_group_by: groupBy,
-  })
-  if (signal) query = query.abortSignal(signal)
-
-  const { data, error } = await query
-  if (error) throw error
-  if (!data) throw new Error('The financial report returned no data.')
+  requireBackendUser(userId)
+  const params = new URLSearchParams({ from, to, groupBy })
+  const { data } = await apiRequest(`/reports?${params}`, { signal })
   return data
 }

@@ -1,6 +1,7 @@
 import {
   createTransaction,
   deleteTransaction,
+  getTransactionReceipt,
   listTransactions,
   updateTransaction,
 } from '../services/transactionService.js'
@@ -14,18 +15,35 @@ function mapTransactionBody(body) {
     category: body.category,
     date: body.date,
     account: body.account,
-    payment_method: body.paymentMethod,
+    paymentMethod: body.paymentMethod,
     notes: body.notes,
-    account_id: body.accountId || null,
-    transfer_account_id: body.transferAccountId || null,
-    transfer_account: body.transferAccount || null,
+    accountId: body.accountId || null,
+    transferAccountId: body.transferAccountId || null,
+    transferAccount: body.transferAccount || null,
+    description: body.description,
+    merchant: body.merchant,
+    originalAmount: body.originalAmount,
+    originalCurrency: body.originalCurrency,
+    convertedAmount: body.convertedAmount,
+    reportingCurrency: body.reportingCurrency,
+    conversionRate: body.conversionRate,
+    conversionDate: body.conversionDate,
+    postedDate: body.postedDate,
+    transactionStatus: body.transactionStatus,
+    provider: body.provider,
+    providerReference: body.providerReference,
+    source: body.source,
+    reconciliationStatus: body.reconciliationStatus,
+    receiptName: body.receiptName,
+    receiptType: body.receiptType,
+    receiptData: body.receiptData,
   }
 }
 
 export const transactionController = {
   list: asyncHandler(async (req, res) => {
     const query = req.validated.query
-    const data = await listTransactions(req.supabase, req.auth.userId, {
+    const result = await listTransactions(req.auth.userId, {
       type: query.type,
       category: query.category,
       provider: query.provider,
@@ -33,64 +51,37 @@ export const transactionController = {
       source: query.source,
       from: query.from,
       to: query.to,
-      offset: (query.page - 1) * query.pageSize,
+      account: query.account,
+      search: query.search,
+      sort: query.sort,
+      page: query.page,
       pageSize: query.pageSize,
     })
-    res.json({
-      data,
-      pagination: { page: query.page, pageSize: query.pageSize, count: data.length },
-    })
+    res.json({ data: result.data, pagination: result.pagination, summary: result.summary })
   }),
 
   create: asyncHandler(async (req, res) => {
-    const data = await createTransaction(
-      req.supabase,
-      req.auth.userId,
-      mapTransactionBody(req.validated.body),
-    )
+    const data = await createTransaction(req.auth.userId, mapTransactionBody(req.validated.body))
     res.status(201).json({ data })
   }),
 
   update: asyncHandler(async (req, res) => {
     const body = req.validated.body
-    const fieldMap = {
-      title: 'title',
-      amount: 'amount',
-      type: 'type',
-      category: 'category',
-      date: 'date',
-      account: 'account',
-      paymentMethod: 'payment_method',
-      notes: 'notes',
-      accountId: 'account_id',
-      transferAccountId: 'transfer_account_id',
-      transferAccount: 'transfer_account',
-    }
-    const filteredUpdates = Object.fromEntries(
-      Object.entries(fieldMap)
-        .filter(([inputKey]) => body[inputKey] !== undefined)
-        .map(([inputKey, column]) => [
-          column,
-          ['accountId', 'transferAccountId'].includes(inputKey)
-            ? body[inputKey] || null
-            : body[inputKey],
-        ]),
-    )
     const data = await updateTransaction(
-      req.supabase,
       req.auth.userId,
       req.validated.params.id,
-      filteredUpdates,
+      body,
     )
     res.json({ data })
   }),
 
   remove: asyncHandler(async (req, res) => {
-    const data = await deleteTransaction(
-      req.supabase,
-      req.auth.userId,
-      req.validated.params.id,
-    )
+    const data = await deleteTransaction(req.auth.userId, req.validated.params.id)
+    res.json({ data })
+  }),
+
+  receipt: asyncHandler(async (req, res) => {
+    const data = await getTransactionReceipt(req.auth.userId, req.validated.params.id)
     res.json({ data })
   }),
 }

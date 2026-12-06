@@ -1,9 +1,24 @@
 import { useEffect, useState } from 'react'
 import { Eye, EyeOff, LockKeyhole, Mail, ShieldCheck } from 'lucide-react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
-import { supabaseConfigError } from '../data/supabaseClient.js'
+import { apiConfigError } from '../data/apiClient.js'
 import { useAuth } from '../context/useAuth.js'
 import './AuthPage.css'
+
+function getAuthErrorMessage(error) {
+  const message = error?.message || ''
+  const normalizedMessage = message.toLowerCase()
+
+  if (
+    normalizedMessage === 'failed to fetch' ||
+    normalizedMessage.includes('networkerror') ||
+    normalizedMessage.includes('err_network')
+  ) {
+    return 'Cannot reach the Finance Tracker API. Check VITE_API_URL, backend availability, and the backend CORS_ORIGIN setting.'
+  }
+
+  return message || 'Authentication failed. Please try again.'
+}
 
 function SecurityIllustration() {
   return (
@@ -72,7 +87,7 @@ function AuthPage() {
   const {
     isDemoMode,
     isLoading,
-    isSupabaseConfigured,
+    isBackendConfigured,
     sessionError,
     signIn,
     signUp,
@@ -82,6 +97,7 @@ function AuthPage() {
     user,
   } = useAuth()
   const isResetRoute = location.pathname === '/reset-password'
+  const resetToken = new URLSearchParams(location.search).get('token') || ''
   const [mode, setMode] = useState(isResetRoute ? 'reset-password' : 'sign-in')
   const [fullName, setFullName] = useState('')
   const [email, setEmail] = useState(() => {
@@ -101,7 +117,11 @@ function AuthPage() {
     }
   })
   const [showPassword, setShowPassword] = useState(false)
-  const [errorMessage, setErrorMessage] = useState('')
+  const [errorMessage, setErrorMessage] = useState(() =>
+    new URLSearchParams(location.search).has('authError')
+      ? 'Social sign-in could not be completed. Please try again or use email and password.'
+      : '',
+  )
   const [successMessage, setSuccessMessage] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [oauthProvider, setOauthProvider] = useState('')
@@ -145,7 +165,7 @@ function AuthPage() {
       if (mode === 'forgot-password') {
         result = await resetPasswordForEmail(email.trim())
       } else if (mode === 'reset-password') {
-        result = await updatePassword(password)
+        result = await updatePassword(password, resetToken)
       } else if (mode === 'sign-up') {
         result = await signUp(email.trim(), password, { full_name: fullName.trim() })
       } else {
@@ -160,7 +180,7 @@ function AuthPage() {
         }
       }
 
-      if (result.error) setErrorMessage(result.error.message)
+      if (result.error) setErrorMessage(getAuthErrorMessage(result.error))
       else if (mode === 'forgot-password') setSuccessMessage('If an account exists for that email, a password reset link has been sent.')
       else if (mode === 'reset-password') {
         setSuccessMessage('Password updated successfully.')
@@ -176,7 +196,7 @@ function AuthPage() {
       else navigate('/', { replace: true })
     } catch (error) {
       console.error('Unable to complete Finance Tracker authentication.', error)
-      setErrorMessage('Authentication failed. Please try again.')
+      setErrorMessage(getAuthErrorMessage(error))
     } finally {
       setIsSubmitting(false)
     }
@@ -187,13 +207,19 @@ function AuthPage() {
     setSuccessMessage('')
     setOauthProvider(provider)
     if (isDemoMode) {
-      setErrorMessage('Google and Apple sign-in require Supabase configuration.')
+      setErrorMessage('Google and Apple sign-in require a configured backend and provider credentials.')
       setOauthProvider('')
       return
     }
-    const { error } = await signInWithOAuth(provider)
-    if (error) {
-      setErrorMessage(error.message)
+    try {
+      const { error } = await signInWithOAuth(provider)
+      if (error) {
+        setErrorMessage(getAuthErrorMessage(error))
+        setOauthProvider('')
+      }
+    } catch (error) {
+      console.error('Unable to start Finance Tracker social authentication.', error)
+      setErrorMessage(getAuthErrorMessage(error))
       setOauthProvider('')
     }
   }
@@ -237,11 +263,11 @@ function AuthPage() {
           <div className="auth-form-column">
             {isDemoMode ? (
               <div className="auth-demo-notice">
-                <p>Supabase is not configured. Demo mode is available.</p>
+                <p>The backend is not configured. Demo mode is available.</p>
                 <Link className="auth-login-button" to="/">Continue in demo mode</Link>
               </div>
-            ) : !isSupabaseConfigured ? (
-              <p className="auth-error" role="alert">{supabaseConfigError}</p>
+            ) : !isBackendConfigured ? (
+              <p className="auth-error" role="alert">{apiConfigError}</p>
             ) : (
               <form className="auth-form" onSubmit={handleSubmit}>
                 <header className="auth-heading">

@@ -2,8 +2,6 @@ import dotenv from 'dotenv'
 
 dotenv.config()
 
-const supabaseUrl = process.env.SUPABASE_URL?.trim()
-const supabaseAnonKey = process.env.SUPABASE_ANON_KEY?.trim()
 const corsOrigins = (process.env.CORS_ORIGIN || 'http://localhost:5173')
   .split(',')
   .map((origin) => origin.trim())
@@ -11,32 +9,27 @@ const corsOrigins = (process.env.CORS_ORIGIN || 'http://localhost:5173')
 
 export const env = {
   port: Number(process.env.PORT || 4000),
-  supabaseUrl,
-  supabaseAnonKey,
-  supabaseServiceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || '',
-  connectionTokenEncryptionKey: process.env.CONNECTION_TOKEN_ENCRYPTION_KEY?.trim() || '',
-  syncMaxAttempts: Number(process.env.SYNC_MAX_ATTEMPTS || 3),
-  syncProviderTimeoutMs: Number(process.env.SYNC_PROVIDER_TIMEOUT_MS || 30000),
-  webhookSecrets: {
-    mpesa: process.env.MPESA_WEBHOOK_SECRET?.trim() || '',
-    equity: process.env.EQUITY_WEBHOOK_SECRET?.trim() || '',
-    kcb: process.env.KCB_WEBHOOK_SECRET?.trim() || '',
-    cooperative: process.env.COOPERATIVE_WEBHOOK_SECRET?.trim() || '',
-    visa: process.env.VISA_WEBHOOK_SECRET?.trim() || '',
-    mastercard: process.env.MASTERCARD_WEBHOOK_SECRET?.trim() || '',
-    paypal: process.env.PAYPAL_WEBHOOK_SECRET?.trim() || '',
-  },
+  databaseUrl: process.env.DATABASE_URL?.trim() || '',
+  databaseSsl: process.env.DATABASE_SSL === 'true',
+  databasePoolMax: Number(process.env.DATABASE_POOL_MAX || 10),
+  jwtSecret: process.env.JWT_SECRET?.trim() || '',
+  authSessionDays: Number(process.env.AUTH_SESSION_DAYS || 7),
+  authCookieName: process.env.AUTH_COOKIE_NAME?.trim() || 'finance_tracker_session',
+  appOrigin: process.env.APP_ORIGIN?.trim() || corsOrigins[0] || '',
+  publicApiUrl: process.env.PUBLIC_API_URL?.trim() || '',
+  isProduction: process.env.NODE_ENV === 'production',
+  smtpHost: process.env.SMTP_HOST?.trim() || '',
+  smtpPort: Number(process.env.SMTP_PORT || 587),
+  smtpUser: process.env.SMTP_USER?.trim() || '',
+  smtpPassword: process.env.SMTP_PASSWORD || '',
+  smtpFrom: process.env.SMTP_FROM?.trim() || '',
+  googleClientId: process.env.GOOGLE_CLIENT_ID?.trim() || '',
+  googleClientSecret: process.env.GOOGLE_CLIENT_SECRET?.trim() || '',
+  appleClientId: process.env.APPLE_CLIENT_ID?.trim() || '',
+  appleTeamId: process.env.APPLE_TEAM_ID?.trim() || '',
+  appleKeyId: process.env.APPLE_KEY_ID?.trim() || '',
+  applePrivateKey: process.env.APPLE_PRIVATE_KEY?.replace(/\\n/g, '\n') || '',
   corsOrigins,
   rateLimitWindowMs: Number(process.env.RATE_LIMIT_WINDOW_MS || 60000),
   rateLimitMax: Number(process.env.RATE_LIMIT_MAX || 120),
-  isConfigured: Boolean(supabaseUrl && supabaseAnonKey),
-  enabledProviders: {
-    mpesa: process.env.MPESA_ENABLED === 'true',
-    equity: process.env.EQUITY_ENABLED === 'true',
-    kcb: process.env.KCB_ENABLED === 'true',
-    cooperative: process.env.COOPERATIVE_ENABLED === 'true',
-    visa: process.env.VISA_ENABLED === 'true',
-    mastercard: process.env.MASTERCARD_ENABLED === 'true',
-    paypal: process.env.PAYPAL_ENABLED === 'true',
-  },
 }

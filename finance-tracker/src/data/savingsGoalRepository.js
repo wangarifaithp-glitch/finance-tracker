@@ -1,18 +1,11 @@
 ﻿import { sampleSavingsGoals } from './savingsGoalData.js'
-import { isDemoMode, isSupabaseConfigured, supabase } from './supabaseClient.js'
+import { apiRequest, isDemoMode } from './apiClient.js'
 
 const storageKey = 'finance-tracker.savingsGoals.v1'
-const goalColumns =
-  'id,title,category,target_amount,saved_amount,deadline,icon,color,created_at,updated_at'
 const historyPageSize = 20
 
-function requireSupabaseUser(userId) {
-  if (!isSupabaseConfigured || !supabase) {
-    throw new Error('Supabase is not configured for this deployment.')
-  }
-  if (!userId) {
-    throw new Error('Sign in before accessing savings goals.')
-  }
+function requireBackendUser(userId) {
+  if (!userId) throw new Error('Sign in before accessing savings goals.')
 }
 
 function isGoalList(value) {
@@ -61,18 +54,6 @@ function mapGoal(row) {
   }
 }
 
-function mapGoalToRow(goal, userId) {
-  return {
-    user_id: userId,
-    title: goal.title,
-    category: goal.category,
-    target_amount: goal.targetAmount,
-    deadline: goal.deadline || null,
-    icon: goal.icon,
-    color: goal.color,
-  }
-}
-
 function mapHistoryRow(row) {
   return {
     id: row.id,
@@ -86,16 +67,8 @@ function mapHistoryRow(row) {
 export async function getSavingsGoals(userId, signal) {
   if (isDemoMode) return loadDemoGoals()
 
-  requireSupabaseUser(userId)
-  let query = supabase
-    .from('savings_goals')
-    .select(goalColumns)
-    .order('created_at', { ascending: false })
-    .order('id', { ascending: false })
-  if (signal) query = query.abortSignal(signal)
-
-  const { data, error } = await query
-  if (error) throw error
+  requireBackendUser(userId)
+  const { data } = await apiRequest('/savings-goals', { signal })
   return (data || []).map(mapGoal)
 }
 
@@ -115,19 +88,22 @@ export async function saveSavingsGoal(goal, userId, previousGoal) {
     return savedGoal
   }
 
-  requireSupabaseUser(userId)
-  const row = mapGoalToRow(goal, userId)
-  if (previousGoal) delete row.user_id
-  const result = previousGoal
-    ? await supabase
-        .from('savings_goals')
-        .update(row)
-        .eq('id', previousGoal.id)
-        .select(goalColumns)
-        .single()
-    : await supabase.from('savings_goals').insert(row).select(goalColumns).single()
-  if (result.error) throw result.error
-  return mapGoal(result.data)
+  requireBackendUser(userId)
+  const { data } = await apiRequest(
+    previousGoal ? `/savings-goals/${previousGoal.id}` : '/savings-goals',
+    {
+      method: previousGoal ? 'PUT' : 'POST',
+      body: {
+        title: goal.title,
+        category: goal.category,
+        targetAmount: goal.targetAmount,
+        deadline: goal.deadline || null,
+        icon: goal.icon,
+        color: goal.color,
+      },
+    },
+  )
+  return mapGoal(data)
 }
 
 export async function deleteSavingsGoal(goal, userId) {
@@ -136,14 +112,8 @@ export async function deleteSavingsGoal(goal, userId) {
     return
   }
 
-  requireSupabaseUser(userId)
-  const { error } = await supabase
-    .from('savings_goals')
-    .delete()
-    .eq('id', goal.id)
-    .select('id')
-    .single()
-  if (error) throw error
+  requireBackendUser(userId)
+  await apiRequest(`/savings-goals/${goal.id}`, { method: 'DELETE' })
 }
 
 export async function recordSavingsGoalMovement(
@@ -192,15 +162,12 @@ export async function recordSavingsGoalMovement(
     }
   }
 
-  requireSupabaseUser(userId)
-  const { data: completedNow, error } = await supabase.rpc('record_savings_goal_movement', {
-    p_goal_id: goal.id,
-    p_movement: movement,
-    p_amount: amount,
-    p_note: note,
+  requireBackendUser(userId)
+  const { data } = await apiRequest(`/savings-goals/${goal.id}/movements`, {
+    method: 'POST',
+    body: { movement, amount, note },
   })
-  if (error) throw error
-  return { completedNow: Boolean(completedNow) }
+  return { completedNow: Boolean(data.completedNow) }
 }
 
 export async function getSavingsGoalHistory(
@@ -221,23 +188,14 @@ export async function getSavingsGoalHistory(
     }
   }
 
-  requireSupabaseUser(userId)
-  const start = (page - 1) * historyPageSize
-  let query = supabase
-    .from('savings_goal_contributions')
-    .select('id,movement,amount,note,created_at', { count: 'planned' })
-    .eq('goal_id', goal.id)
-    .order('created_at', { ascending: false })
-    .order('id', { ascending: false })
-    .range(start, start + historyPageSize)
-  if (signal) query = query.abortSignal(signal)
-
-  const { data, count, error } = await query
-  if (error) throw error
-  const entries = data || []
+  requireBackendUser(userId)
+  const { data } = await apiRequest(
+    `/savings-goals/${goal.id}/history?page=${page}`,
+    { signal },
+  )
   return {
-    entries: entries.slice(0, historyPageSize).map(mapHistoryRow),
-    totalCount: Math.max(count ?? 0, start + entries.length),
-    hasNext: entries.length > historyPageSize,
+    entries: data.entries.map(mapHistoryRow),
+    totalCount: data.totalCount,
+    hasNext: data.hasNext,
   }
 }

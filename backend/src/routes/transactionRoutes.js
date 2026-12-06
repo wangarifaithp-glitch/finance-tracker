@@ -12,6 +12,7 @@ import {
 const router = Router()
 
 router.use(requireAuth)
+router.get('/:id/receipt', validate(transactionIdSchema), transactionController.receipt)
 router.get('/', validate(transactionListSchema), transactionController.list)
 router.post('/', validate(createTransactionSchema), transactionController.create)
 router.patch('/:id', validate(updateTransactionSchema), transactionController.update)

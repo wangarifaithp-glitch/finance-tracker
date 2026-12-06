@@ -7,7 +7,7 @@ router.get('/', (_req, res) => {
   res.json({
     status: 'ok',
     service: 'finance-tracker-backend',
-    supabaseConfigured: env.isConfigured,
+    databaseConfigured: Boolean(env.databaseUrl),
   })
 })
 

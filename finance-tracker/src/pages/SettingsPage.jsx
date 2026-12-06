@@ -12,7 +12,7 @@ import {
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/useAuth.js'
 import { useCurrency } from '../context/useCurrency.js'
-import { supabase } from '../data/supabaseClient.js'
+import { apiRequest } from '../data/apiClient.js'
 import { loadTransactions } from '../data/transactionStorage.js'
 import { getProfile, saveProfile } from '../data/profileRepository.js'
 import './SettingsPage.css'
@@ -183,11 +183,7 @@ function SettingsPage() {
         dateFormat,
         theme,
       })
-      setProfileStatus(
-        email.trim() !== user?.email
-          ? 'Profile updated. Confirm the email change from your new inbox.'
-          : 'Profile updated successfully.',
-      )
+      setProfileStatus('Profile updated successfully.')
     } catch (error) {
       console.error('Unable to update profile.', error)
       setProfileError(error.message || 'The profile could not be updated.')
@@ -222,7 +218,7 @@ function SettingsPage() {
     setPasswordStatus('')
     setPasswordError('')
     if (isDemoMode) {
-      setPasswordError('Password changes require a configured Supabase account.')
+      setPasswordError('Password changes require a configured backend account.')
       return
     }
     if (!user) {
@@ -261,13 +257,17 @@ function SettingsPage() {
       if (isDemoMode) {
         rows = loadTransactions() || []
       } else {
-        const { data, error } = await supabase
-          .from('transactions')
-          .select('title,amount,type,category,date,account,payment_method,notes')
-          .eq('user_id', user.id)
-          .order('date', { ascending: false })
-        if (error) throw error
-        rows = data || []
+        rows = []
+        let page = 1
+        let hasNext = true
+        while (hasNext) {
+          const result = await apiRequest(
+            `/transactions?page=${page}&pageSize=100&sort=newest`,
+          )
+          rows.push(...(result.data || []))
+          hasNext = result.pagination?.hasNext === true
+          page += 1
+        }
       }
     } catch (error) {
       console.error('Unable to export financial records.', error)
@@ -433,7 +433,7 @@ function SettingsPage() {
           </form>
           <div className="security-info">
             <ShieldCheck aria-hidden="true" size={18} />
-            <div><strong>Account security</strong><p>{isDemoMode ? 'Demo mode is not connected to authentication.' : 'Your password and session are managed securely by Supabase.'}</p></div>
+            <div><strong>Account security</strong><p>{isDemoMode ? 'Demo mode is not connected to authentication.' : 'Your password and session are managed securely by the Finance Tracker backend.'}</p></div>
           </div>
           {securityMessage && <p className="settings-error" role="alert">{securityMessage}</p>}
           <button className="logout-button" onClick={handleLogout} type="button"><LogOut aria-hidden="true" size={15} />Logout</button>
@@ -451,7 +451,7 @@ function SettingsPage() {
               <strong>Privacy</strong>
               <p>{isDemoMode
                 ? 'Demo records stay in this browser. No account profile or financial data is sent to an external service.'
-                : 'Financial records are protected by account-based access. Password and account authentication are handled by Supabase.'}</p>
+                : 'Financial records are protected by account-based access. Password and account authentication are handled by the Finance Tracker backend.'}</p>
             </div>
           </div>
         </article>

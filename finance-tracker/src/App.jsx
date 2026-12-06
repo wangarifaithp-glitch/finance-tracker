@@ -22,7 +22,7 @@ const sections = [
 ]
 
 function ProtectedAppLayout() {
-  const { isDemoMode, isLoading, isSupabaseConfigured, user } = useAuth()
+  const { isDemoMode, isLoading, isBackendConfigured, user } = useAuth()
 
   if (isLoading) {
     return (
@@ -31,7 +31,7 @@ function ProtectedAppLayout() {
       </main>
     )
   }
-  if (!isDemoMode && (!isSupabaseConfigured || !user)) {
+  if (!isDemoMode && (!isBackendConfigured || !user)) {
     return <Navigate to="/login" replace />
   }
 

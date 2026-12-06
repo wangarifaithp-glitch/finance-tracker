@@ -1,37 +1,53 @@
 # Finance Tracker
 
-Finance Tracker is a responsive React/Vite finance dashboard with transaction management, manually managed financial accounts, savings goal tracking, a personal money journal, a financial calendar, and a configurable display currency.
+Finance Tracker is a responsive React/Vite finance dashboard with transaction management, accounts, budgets, savings goals, a money journal, and a financial calendar. The frontend connects to an Express API backed by PostgreSQL; authentication sessions are stored in HttpOnly cookies.
 
 ## Run locally
 
-```sh
-npm install
-npm run dev
-```
+1. Start PostgreSQL and configure `DATABASE_URL` in `backend/.env` using `backend/.env.example` as a guide.
+2. In PowerShell, start the backend:
 
-In PowerShell installations that block `npm.ps1`, run the Windows command shim:
+   ```powershell
+   cd backend
+   npm.cmd install
+   npm.cmd run migrate
+   npm.cmd run dev
+   ```
 
-```powershell
-npm.cmd run dev
-```
+3. In another terminal, copy `finance-tracker/.env.example` to `.env.local`, then start the frontend:
 
-The Vite project is in this `finance-tracker` directory. Run the command from here.
+   ```powershell
+   cd finance-tracker
+   npm.cmd install
+   npm.cmd run dev
+   ```
 
-## Supabase setup
+The API defaults to `http://localhost:4000`, and Vite defaults to `http://localhost:5173`. To use the local sample dashboard without a backend, run Vite in development without `VITE_API_URL`; this demo mode stores sample edits in the browser and does not create an account.
 
-1. Create a Supabase project and copy `.env.example` to `.env.local`.
-2. Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` to the project URL and public anon/publishable key. Never put a service-role key in the browser or commit credentials.
-3. Apply all six migrations in `supabase/migrations/` to the project (for example, with the Supabase CLI), in filename order.
-4. Configure the project's authentication email/redirect settings for the deployed app.
+## Render deployment
 
-Without credentials, local development uses sample transactions, accounts, savings goals, journal entries, calendar events, and reports with browser storage. A production build without Supabase credentials intentionally requires setup rather than silently using demo data. Supabase mode uses authenticated, row-level-secured transactions, accounts, savings goals, journal entries, and financial calendar events. Account balances are derived from opening balances and linked transactions; transfers record both source and destination accounts. Journal search and date filtering are paginated server-side; calendar queries are bounded by the displayed date range, and payment status is tracked per recurring occurrence. Calendar reminders are saved and shown in the app; push delivery needs a notification service. Savings-goal contributions and withdrawals are recorded atomically with a history entry. Reports aggregate transaction and savings data through a bounded Supabase report function. Budget performance is intentionally unavailable until real budget data is connected; other dashboard widgets remain prototype/sample data.
+Create a Render PostgreSQL database and a backend web service rooted at `backend`. Set the backend start command to `npm run migrate && npm start`, then configure:
 
-## Scale readiness
+Generate a `JWT_SECRET` locally with `node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"` and save it directly in Render's environment settings.
 
-The Supabase schema and paged queries avoid downloading a user's entire transaction history, but this code and schema are not a certification or guarantee of 1,000,000 concurrent users. Capacity depends on the selected Supabase plan, database and connection-pool sizing, region, hosting, workload, and traffic patterns. Before launch at that scale, provision the infrastructure, run authenticated load tests against representative data, inspect query plans and database saturation, and tune limits, caching, and deployment architecture based on measured results.
+| Backend variable | Value |
+|---|---|
+| `DATABASE_URL` | Render PostgreSQL internal connection URL |
+| `JWT_SECRET` | Random secret of at least 32 characters |
+| `APP_ORIGIN` | Deployed frontend URL |
+| `PUBLIC_API_URL` | Deployed backend URL |
+| `CORS_ORIGIN` | Deployed frontend URL |
+| `DATABASE_SSL` | `true` if required by the database connection |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | SMTP credentials for password-reset email |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional Google sign-in credentials |
+| `APPLE_CLIENT_ID`, `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` | Optional Apple sign-in credentials |
+
+Set the frontend service root directory to `finance-tracker`, build command to `npm run build`, publish directory to `dist`, and `VITE_API_URL` to the deployed backend URL. Frontend `VITE_*` variables are embedded at build time, so redeploy after changing them.
+
+For OAuth providers, register `${PUBLIC_API_URL}/api/v1/auth/oauth/google/callback` or `${PUBLIC_API_URL}/api/v1/auth/oauth/apple/callback` as the provider callback URL. OAuth credentials and SMTP are needed only for those flows; email/password sign-up and login use the backend directly.
+
+This is a fresh database setup: existing Supabase users and finance data are not migrated, and the previous Supabase project is left untouched. Run `npm run migrate` against the new PostgreSQL database to create the schema before serving traffic.
 
 ## Currency preferences
 
-Choose a preferred currency from **Settings**. Monetary records remain stored in Kenyan shillings (KES); displayed amounts and new transaction entries are converted using KES-based daily exchange rates. The preference and rate cache are saved in browser storage, and the app continues using cached rates if the exchange-rate service is temporarily unavailable.
-
-Rates are provided by the [Exchange API](https://github.com/fawazahmed0/exchange-api), update daily, and are attributed in the currency settings. Currency codes without a current rate are listed but cannot be selected for conversion.
+Choose a preferred currency from **Settings**. Monetary records remain stored in Kenyan shillings (KES); displayed amounts and new transaction entries use KES-based daily exchange rates. Rates are provided by the [Exchange API](https://github.com/fawazahmed0/exchange-api).

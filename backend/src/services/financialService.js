@@ -1,84 +1,80 @@
+import { query } from '../config/database.js'
 import { AppError } from '../utils/errors.js'
 import { monthRange } from '../utils/date.js'
 
-function throwSupabaseError(error) {
-  if (error) throw new AppError('Financial records could not be retrieved.', 502, 'SUPABASE_ERROR')
-}
-
-export async function getSummary(supabase, userId, from, to) {
-  let query = supabase
-    .from('transactions')
-    .select('amount,type')
-    .eq('user_id', userId)
-  if (from) query = query.gte('date', from)
-  if (to) query = query.lte('date', to)
-  const { data, error } = await query
-  throwSupabaseError(error)
-
-  const summary = (data || []).reduce(
-    (result, row) => {
-      const amount = Number(row.amount)
-      if (row.type === 'income') result.income += amount
-      if (row.type === 'expense') result.expenses += amount
-      if (row.type === 'transfer') result.transfers += amount
-      result.transactionCount += 1
-      return result
-    },
-    { income: 0, expenses: 0, transfers: 0, net: 0, transactionCount: 0 },
+export async function getSummary(userId, from, to) {
+  const values = [userId]
+  const filters = ['user_id = $1']
+  if (from) {
+    values.push(from)
+    filters.push(`date >= $${values.length}`)
+  }
+  if (to) {
+    values.push(to)
+    filters.push(`date <= $${values.length}`)
+  }
+  const { rows } = await query(
+    `SELECT
+       coalesce(sum(amount) FILTER (WHERE type = 'income'), 0) AS income,
+       coalesce(sum(amount) FILTER (WHERE type = 'expense'), 0) AS expenses,
+       coalesce(sum(amount) FILTER (WHERE type = 'transfer'), 0) AS transfers,
+       count(*)::int AS "transactionCount"
+     FROM transactions WHERE ${filters.join(' AND ')}`,
+    values,
   )
-  summary.net = summary.income - summary.expenses
+  const summary = rows[0]
+  summary.net = Number(summary.income) - Number(summary.expenses)
   return summary
 }
 
-export async function getSpending(supabase, userId, from, to) {
-  let query = supabase
-    .from('transactions')
-    .select('amount,category,date')
-    .eq('user_id', userId)
-    .eq('type', 'expense')
-    .order('date', { ascending: false })
-  if (from) query = query.gte('date', from)
-  if (to) query = query.lte('date', to)
-  const { data, error } = await query
-  throwSupabaseError(error)
-
-  const totals = new Map()
-  for (const row of data || []) {
-    totals.set(row.category, (totals.get(row.category) || 0) + Number(row.amount))
+export async function getSpending(userId, from, to) {
+  const values = [userId]
+  const filters = ['user_id = $1', "type = 'expense'"]
+  if (from) {
+    values.push(from)
+    filters.push(`date >= $${values.length}`)
   }
-  const categories = [...totals.entries()]
-    .map(([category, amount]) => ({ category, amount }))
-    .sort((left, right) => right.amount - left.amount)
-  const total = categories.reduce((sum, category) => sum + category.amount, 0)
-  return { total, categories }
+  if (to) {
+    values.push(to)
+    filters.push(`date <= $${values.length}`)
+  }
+  const { rows } = await query(
+    `SELECT category, coalesce(sum(amount), 0) AS amount
+     FROM transactions WHERE ${filters.join(' AND ')}
+     GROUP BY category ORDER BY amount DESC, category`,
+    values,
+  )
+  const categories = rows.map((row) => ({ category: row.category, amount: Number(row.amount) }))
+  return {
+    total: categories.reduce((total, category) => total + category.amount, 0),
+    categories,
+  }
 }
 
-export async function getBudgetAnalysis(supabase, userId, month) {
+export async function getBudgetAnalysis(userId, month) {
   const range = monthRange(month)
   if (!range) throw new AppError('Month must use YYYY-MM format.', 400)
-
-  const { data: budgets, error: budgetError } = await supabase
-    .from('budgets')
-    .select('id,name,amount,period_month,warning_percentage,category_id,categories(name)')
-    .eq('user_id', userId)
-    .eq('period_month', range.start)
-  throwSupabaseError(budgetError)
-
-  const { data: transactions, error: transactionError } = await supabase
-    .from('transactions')
-    .select('amount,category')
-    .eq('user_id', userId)
-    .eq('type', 'expense')
-    .gte('date', range.start)
-    .lt('date', range.endExclusive)
-  throwSupabaseError(transactionError)
-
-  const analysis = (budgets || []).map((budget) => {
-    const categoryName = budget.categories?.name
-    const spent = (transactions || [])
-      .filter((row) => !categoryName || row.category === categoryName)
-      .reduce((sum, row) => sum + Number(row.amount), 0)
+  const { rows } = await query(
+    `SELECT b.id, b.name, b.amount, b.period_month, b.warning_percentage,
+            b.category_id, c.name AS category_name,
+            coalesce(spending.spent, 0) AS spent
+     FROM budgets AS b
+     LEFT JOIN categories AS c ON c.id = b.category_id AND c.user_id = b.user_id
+     LEFT JOIN LATERAL (
+       SELECT sum(t.amount) AS spent
+       FROM transactions AS t
+       WHERE t.user_id = b.user_id AND t.type = 'expense'
+         AND t.date >= b.period_month
+         AND t.date < (b.period_month + interval '1 month')::date
+         AND (c.name IS NULL OR t.category = c.name)
+     ) AS spending ON true
+     WHERE b.user_id = $1 AND b.period_month = $2
+     ORDER BY b.name, b.id`,
+    [userId, range.start],
+  )
+  const budgets = rows.map((budget) => {
     const amount = Number(budget.amount)
+    const spent = Number(budget.spent)
     const percentage = amount > 0 ? Math.round((spent / amount) * 100) : 0
     return {
       id: budget.id,
@@ -88,62 +84,60 @@ export async function getBudgetAnalysis(supabase, userId, month) {
       remaining: Math.max(amount - spent, 0),
       percentage,
       exceeded: spent > amount,
-      warning: ! (spent > amount) && percentage >= budget.warning_percentage,
+      warning: spent <= amount && percentage >= budget.warning_percentage,
+      warningPercentage: budget.warning_percentage,
+      periodMonth: budget.period_month,
+      categoryId: budget.category_id,
     }
   })
-
   return {
     month,
-    budgets: analysis,
-    totalAmount: analysis.reduce((sum, item) => sum + item.amount, 0),
-    totalSpent: analysis.reduce((sum, item) => sum + item.spent, 0),
+    budgets,
+    totalAmount: budgets.reduce((total, item) => total + item.amount, 0),
+    totalSpent: budgets.reduce((total, item) => total + item.spent, 0),
   }
 }
 
-export async function getSavingsAnalysis(supabase, userId) {
-  const { data: goals, error: goalError } = await supabase
-    .from('savings_goals')
-    .select('id,title,target_amount,saved_amount,deadline,created_at')
-    .eq('user_id', userId)
-    .order('created_at', { ascending: false })
-  throwSupabaseError(goalError)
-
-  const items = (goals || []).map((goal) => {
+export async function getSavingsAnalysis(userId) {
+  const { rows } = await query(
+    `SELECT id, title, target_amount, saved_amount, deadline, created_at
+     FROM savings_goals WHERE user_id = $1 ORDER BY created_at DESC, id DESC`,
+    [userId],
+  )
+  const goals = rows.map((goal) => {
     const target = Number(goal.target_amount)
     const saved = Number(goal.saved_amount)
-    const percentage = target > 0 ? Math.min(100, Math.round((saved / target) * 100)) : 0
+    const completed = saved >= target
     return {
       id: goal.id,
       title: goal.title,
       target,
       saved,
       remaining: Math.max(target - saved, 0),
-      percentage,
-      completed: saved >= target,
+      percentage: target > 0 ? Math.min(100, Math.round((saved / target) * 100)) : 0,
+      completed,
       deadline: goal.deadline,
     }
   })
-
   return {
-    goals: items,
-    totalTarget: items.reduce((sum, item) => sum + item.target, 0),
-    totalSaved: items.reduce((sum, item) => sum + item.saved, 0),
-    activeGoals: items.filter((item) => !item.completed).length,
-    completedGoals: items.filter((item) => item.completed).length,
+    goals,
+    totalTarget: goals.reduce((sum, goal) => sum + goal.target, 0),
+    totalSaved: goals.reduce((sum, goal) => sum + goal.saved, 0),
+    activeGoals: goals.filter((goal) => !goal.completed).length,
+    completedGoals: goals.filter((goal) => goal.completed).length,
   }
 }
 
-export async function getInsights(supabase, userId) {
-  const now = new Date()
-  const month = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`
+export async function getInsights(userId) {
+  const currentDate = new Date()
+  const month = `${currentDate.getUTCFullYear()}-${String(currentDate.getUTCMonth() + 1).padStart(2, '0')}`
   const range = monthRange(month)
   const [summary, spending, budgets, savings] = await Promise.all([
-    getSummary(supabase, userId, range.start, range.endExclusive),
-    getSpending(supabase, userId, range.start, range.endExclusive),
-    getBudgetAnalysis(supabase, userId, month),
-    getSavingsAnalysis(supabase, userId),
+    getSummary(userId, range.start, range.endExclusive),
+    getSpending(userId, range.start, range.endExclusive),
+    getBudgetAnalysis(userId, month),
+    getSavingsAnalysis(userId),
   ])
-
   const insights = []
   if (spending.categories.length) {
     insights.push({
@@ -153,21 +147,14 @@ export async function getInsights(supabase, userId) {
       amount: spending.categories[0].amount,
     })
   }
-  if (summary.net >= 0) {
-    insights.push({
-      type: 'cash_flow',
-      title: 'Positive cash flow',
-      detail: 'Income is ahead of expenses this month.',
-      amount: summary.net,
-    })
-  } else {
-    insights.push({
-      type: 'cash_flow',
-      title: 'Negative cash flow',
-      detail: 'Expenses are ahead of income this month.',
-      amount: Math.abs(summary.net),
-    })
-  }
+  insights.push({
+    type: 'cash_flow',
+    title: summary.net >= 0 ? 'Positive cash flow' : 'Negative cash flow',
+    detail: summary.net >= 0
+      ? 'Income is ahead of expenses this month.'
+      : 'Expenses are ahead of income this month.',
+    amount: Math.abs(summary.net),
+  })
   const exceeded = budgets.budgets.filter((budget) => budget.exceeded)
   if (exceeded.length) {
     insights.push({
@@ -183,6 +170,5 @@ export async function getInsights(supabase, userId) {
       detail: `${savings.completedGoals} savings goal${savings.completedGoals === 1 ? '' : 's'} are complete.`,
     })
   }
-
   return insights
 }

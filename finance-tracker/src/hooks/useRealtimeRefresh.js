@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { isDemoMode, supabase } from '../data/supabaseClient.js'
+import { isDemoMode } from '../data/apiClient.js'
 
 export function useRealtimeRefresh(userId, tableNames, onChange) {
   const tableKey = Array.from(tableNames).sort().join('|')
@@ -11,30 +11,11 @@ export function useRealtimeRefresh(userId, tableNames, onChange) {
 
   useEffect(() => {
     const tables = tableKey ? tableKey.split('|') : []
-    if (isDemoMode || !supabase || !userId || !tables.length) {
+    if (isDemoMode || !userId || !tables.length) {
       return undefined
     }
 
-    const channelName = `finance-tracker:${userId}:${tables.join(':')}`
-    let channel = supabase.channel(channelName)
-
-    tables.forEach((table) => {
-      channel = channel.on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table,
-          filter: `user_id=eq.${userId}`,
-        },
-        () => changeRef.current(),
-      )
-    })
-
-    channel.subscribe()
-
-    return () => {
-      supabase.removeChannel(channel)
-    }
+    const intervalId = window.setInterval(() => changeRef.current(), 30000)
+    return () => window.clearInterval(intervalId)
   }, [tableKey, userId])
 }
