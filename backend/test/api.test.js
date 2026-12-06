@@ -1,6 +1,7 @@
 ﻿import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createApp } from '../src/app.js'
+import { env } from '../src/config/env.js'
 
 async function withServer(run) {
   const server = createApp().listen(0)
@@ -22,6 +23,23 @@ test('health endpoint reports backend status', async () => {
     const body = await response.json()
     assert.equal(body.status, 'ok')
     assert.equal(body.service, 'finance-tracker-backend')
+  })
+})
+
+test('configured frontend origin passes credentialed CORS preflight', async () => {
+  await withServer(async (baseUrl) => {
+    const origin = env.corsOrigins[0]
+    const response = await fetch(`${baseUrl}/api/v1/auth/session`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: origin,
+        'Access-Control-Request-Method': 'GET',
+        'Access-Control-Request-Headers': 'content-type',
+      },
+    })
+    assert.equal(response.status, 204)
+    assert.equal(response.headers.get('access-control-allow-origin'), origin)
+    assert.equal(response.headers.get('access-control-allow-credentials'), 'true')
   })
 })
 

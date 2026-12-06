@@ -2,7 +2,11 @@ import dotenv from 'dotenv'
 
 dotenv.config()
 
-const corsOrigins = (process.env.CORS_ORIGIN || 'http://localhost:5173')
+const defaultCorsOrigin =
+  process.env.NODE_ENV === 'production'
+    ? 'https://finance-tracker-jqy6.onrender.com'
+    : 'http://localhost:5173'
+const corsOrigins = (process.env.CORS_ORIGIN || defaultCorsOrigin)
   .split(',')
   .map((origin) => origin.trim())
   .filter(Boolean)

@@ -12,7 +12,7 @@ The API defaults to `http://localhost:4000`. `npm run migrate` applies ordered S
 
 ## Render setup
 
-Create a PostgreSQL database and set `DATABASE_URL`, `JWT_SECRET`, `APP_ORIGIN`, `PUBLIC_API_URL`, and `CORS_ORIGIN` in the backend service. Use `npm run migrate && npm start` as the start command. Configure SMTP for password reset and provider credentials for Google or Apple sign-in when those features are needed.
+Create a PostgreSQL database and set `DATABASE_URL`, `JWT_SECRET`, `APP_ORIGIN`, `PUBLIC_API_URL`, and `CORS_ORIGIN` in the backend service. `CORS_ORIGIN` should exactly match the deployed frontend origin; the default production origin is `https://finance-tracker-jqy6.onrender.com`. Use `npm run migrate && npm start` as the start command. Configure SMTP for password reset and provider credentials for Google or Apple sign-in when those features are needed.
 
 ## Main endpoints
 
