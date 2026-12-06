@@ -42,7 +42,7 @@ Generate a `JWT_SECRET` locally with `node -e "console.log(require('crypto').ran
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional Google sign-in credentials |
 | `APPLE_CLIENT_ID`, `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` | Optional Apple sign-in credentials |
 
-Set the frontend service root directory to `finance-tracker`, build command to `npm run build`, publish directory to `dist`, and `VITE_API_URL` to the deployed backend URL. Frontend `VITE_*` variables are embedded at build time, so redeploy after changing them.
+Set the frontend service root directory to `finance-tracker`, build command to `npm run build`, and publish directory to `dist`. The production build defaults to `https://finance-tracker-backend-j7n7.onrender.com`; set `VITE_API_URL` in Render to override it for another backend. Frontend `VITE_*` variables are embedded at build time, so redeploy after changing them.
 
 For OAuth providers, register `${PUBLIC_API_URL}/api/v1/auth/oauth/google/callback` or `${PUBLIC_API_URL}/api/v1/auth/oauth/apple/callback` as the provider callback URL. OAuth credentials and SMTP are needed only for those flows; email/password sign-up and login use the backend directly.
 

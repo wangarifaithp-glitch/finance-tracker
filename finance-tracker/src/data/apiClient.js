@@ -1,7 +1,9 @@
 const configuredApiUrl = import.meta.env.VITE_API_URL?.trim()
+const productionApiUrl = 'https://finance-tracker-backend-j7n7.onrender.com'
 
 export const apiBaseUrl =
-  configuredApiUrl || (import.meta.env.DEV ? 'http://localhost:4000' : '')
+  configuredApiUrl ||
+  (import.meta.env.DEV ? 'http://localhost:4000' : productionApiUrl)
 export const isBackendConfigured = Boolean(apiBaseUrl)
 export const isDemoMode =
   import.meta.env.VITE_DEMO_MODE === 'true' ||
